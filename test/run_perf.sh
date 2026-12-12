@@ -13,7 +13,9 @@ python src/detect_float.py data/mot17_subset/*.jpg --out /tmp/float_perf.json | 
 
 echo "== DPU INT8 (test_performance_yolovx), 1 and 4 threads, 30 s each =="
 mkdir -p results/dpu_vis
-[ -e results/dpu_vis/yolox_nano_pt ] || ln -s "$REPO/model/downloads/yolox_nano_pt" results/dpu_vis/yolox_nano_pt
+# Always (re)point the link at the Model Zoo xmodel: detect_dpu.py --model-dir may have
+# re-pointed it, and the sample runs whatever the link points to.
+ln -sfn "$REPO/model/downloads/yolox_nano_pt" results/dpu_vis/yolox_nano_pt
 cd results/dpu_vis
 PERF=/workspace/examples/vai_library/samples/yolovx/test_performance_yolovx
 for T in 1 4; do

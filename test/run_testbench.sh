@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One-command testbench for Project Update 2.
-# Run INSIDE the Vitis-AI container after README section 6.3 (setup.sh sourced,
+# Run INSIDE the Vitis-AI container after README section 4 (setup.sh sourced,
 # conda env vitis-ai-pytorch active, setup/install_float_deps.sh run).
 #
 #   bash test/run_testbench.sh                 full: fresh DPU runs -> compare vs committed golden -> tracking

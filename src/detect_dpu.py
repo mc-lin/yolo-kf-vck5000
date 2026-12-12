@@ -14,20 +14,33 @@ Prereq (inside container, every session):
   source /workspace/board_setup/vck5000/setup.sh DPUCVDX8H_4pe_miscdwc
 Usage:
   python src/detect_dpu.py data/test_images/*.jpg --out results/dpu_detections.json
+  python src/detect_dpu.py ... --model-dir model/compiled/VCK50004PE   # another xmodel
+  (the DPU config passed to setup.sh must match the xmodel in --model-dir)
 """
-import argparse, json, os, re, subprocess, sys
+import argparse, importlib.util, json, os, re, subprocess, sys
 
 REPO      = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 MODEL_DIR = os.path.join(REPO, "model", "downloads", "yolox_nano_pt")
 DEMO      = "/workspace/examples/vai_library/samples/yolovx/test_jpeg_yolovx"
 BATCH     = 4   # DPUCVDX8H 4PE batch size
+CLASSES_PY = os.path.join(REPO, "model", "downloads", "pt_yolox-nano_coco_416_416_1G_3.0",
+                          "code", "yolox", "data", "datasets", "coco_classes.py")
 
-try:  # class names are optional; compare.py only uses the class id
-    sys.path.insert(0, os.path.join(REPO, "model", "downloads",
-                                    "pt_yolox-nano_coco_416_416_1G_3.0", "code"))
-    from yolox.data.datasets import COCO_CLASSES
-except Exception:
-    COCO_CLASSES = None
+
+def load_coco_classes():
+    """Load the 80 COCO names straight from YOLOX's coco_classes.py (a plain list, no imports).
+    Importing yolox.data.datasets instead also needs pycocotools, which is lost whenever the
+    container restarts. The old silent fallback then wrote names like "0", and
+    compare.py --classes person (which filters by name) dropped every box. So fail loudly."""
+    if not os.path.isfile(CLASSES_PY):
+        sys.exit(f"ERROR: {CLASSES_PY} not found. Run ./model/download_model.sh first.")
+    spec = importlib.util.spec_from_file_location("coco_classes", CLASSES_PY)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.COCO_CLASSES
+
+
+COCO_CLASSES = load_coco_classes()
 
 IMG_RE = re.compile(r"image:\s*(\S+)")
 RES_RE = re.compile(r"RESULT:\s+(\d+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)")
@@ -51,7 +64,7 @@ def parse(log, results):
             x1, y1, x2, y2, score = map(float, m.groups()[1:])
             results[current].append({
                 "class": cls,
-                "name": COCO_CLASSES[cls] if COCO_CLASSES else str(cls),
+                "name": COCO_CLASSES[cls],
                 "score": score,
                 "box": [x1, y1, x2, y2],
             })
@@ -61,6 +74,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("images", nargs="+")
     ap.add_argument("--out", default=os.path.join(REPO, "results", "dpu_detections.json"))
+    ap.add_argument("--model-dir", default=MODEL_DIR, help="folder with yolox_nano_pt.xmodel + .prototxt")
     a = ap.parse_args()
 
     images = [os.path.abspath(p) for p in a.images]
@@ -70,11 +84,23 @@ def main():
 
     # The demo looks up the model by name in its working directory and writes
     # annotated images there, so run it in results/dpu_vis with a link to the model.
+    model_dir = os.path.abspath(a.model_dir)
+    for f in ("yolox_nano_pt.xmodel", "yolox_nano_pt.prototxt"):
+        if not os.path.isfile(os.path.join(model_dir, f)):
+            sys.exit(f"ERROR: {model_dir} has no {f}. The sample needs both files; the .prototxt "
+                     "can be copied from model/downloads/yolox_nano_pt/.")
     workdir = os.path.join(REPO, "results", "dpu_vis")
     os.makedirs(workdir, exist_ok=True)
     link = os.path.join(workdir, "yolox_nano_pt")
-    if not os.path.exists(link):
-        os.symlink(MODEL_DIR, link)
+    # This link decides which xmodel actually runs, so re-point it on every call.
+    # (The old code kept any existing link, so --model-dir silently ran the Model Zoo xmodel.)
+    if os.path.islink(link):
+        os.remove(link)
+    elif os.path.exists(link):
+        sys.exit(f"ERROR: {link} is a real file or folder, not a link. Move it away and re-run.")
+    os.symlink(model_dir, link)
+    print(f"Model: {model_dir}\nDPU firmware (XLNX_VART_FIRMWARE): "
+          f"{os.environ.get('XLNX_VART_FIRMWARE', 'NOT SET')}")
 
     results, logs = {}, []
     for i in range(0, len(images), BATCH):

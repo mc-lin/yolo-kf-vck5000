@@ -22,3 +22,4 @@ results/track_vis/
 # generated outputs: recreated by running the pipeline, not submitted
 results/*
 !results/.gitkeep
+model/compiled/

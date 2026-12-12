@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """
-Testbench: compare DPU (INT8) detections against the golden FP32 float detections.
+Testbench: compare a test detection file (DPU INT8, or a simulated-quantized model)
+against the golden FP32 float detections. Exits with status 1 on FAIL, so
+test/run_testbench.sh can catch a failed validation (it only checks exit codes).
 
 Both inputs use the JSON format written by src/detect_float.py and src/detect_dpu.py:
   { "image.jpg": [ {"class": int, "name": str, "score": float, "box": [x1,y1,x2,y2]}, ... ] }
@@ -17,7 +19,7 @@ Usage:
   python test/compare.py [--golden golden/float_detections.json]
                          [--test results/dpu_detections.json]
 """
-import argparse, json, os
+import argparse, json, os, sys
 from collections import defaultdict
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -127,14 +129,14 @@ def main():
         per_image[img] = {"matched": len(pairs), "missed": len(missed), "extra": len(extra),
                           "ious": [round(v, 4) for _, _, v in pairs]}
         if not a.quiet:
-            print(f"\n== {img}: golden {len(golden[img])}, DPU {len(test[img])}, matched {len(pairs)}")
+            print(f"\n== {img}: golden {len(golden[img])}, test {len(test[img])}, matched {len(pairs)}")
             for g, t, v in pairs:
-                print(f"   match  {g['name']:<12} IoU {v:.3f}  score float {g['score']:.3f} "
-                      f"-> DPU {t['score']:.3f}  ({t['score'] - g['score']:+.3f})")
+                print(f"   match  {g['name']:<12} IoU {v:.3f}  score golden {g['score']:.3f} "
+                      f"-> test {t['score']:.3f}  ({t['score'] - g['score']:+.3f})")
             for g in missed:
-                print(f"   MISSED {g['name']:<12} float score {g['score']:.3f}  box {[round(x,1) for x in g['box']]}")
+                print(f"   MISSED {g['name']:<12} golden score {g['score']:.3f}  box {[round(x,1) for x in g['box']]}")
             for t in extra:
-                print(f"   EXTRA  {t['name']:<12} DPU score {t['score']:.3f}  box {[round(x,1) for x in t['box']]}")
+                print(f"   EXTRA  {t['name']:<12} test score {t['score']:.3f}  box {[round(x,1) for x in t['box']]}")
 
     mean_iou = sum(all_ious) / len(all_ious) if all_ious else 0.0
     recall = n_match / n_gold if n_gold else 0.0
@@ -144,14 +146,16 @@ def main():
     map5095 = sum(mean_ap(golden, test, t / 100) for t in range(50, 100, 5)) / 10
     passed = mean_iou >= a.min_iou and recall >= a.min_recall
 
-    print("\n================ SUMMARY (DPU INT8 vs float FP32 golden) ================")
+    print("\n================ SUMMARY (test vs golden) ================")
+    print(f"golden                 : {os.path.relpath(a.golden)}")
+    print(f"test                   : {os.path.relpath(a.test)}")
     print(f"images                 : {len(images)}")
-    print(f"boxes golden / DPU     : {n_gold} / {n_test}   matched: {n_match} (IoU >= {a.iou_thr})")
+    print(f"boxes golden / test    : {n_gold} / {n_test}   matched: {n_match} (IoU >= {a.iou_thr})")
     print(f"mean IoU (matched)     : {mean_iou:.4f}")
     print(f"recall / precision     : {recall:.4f} / {precision:.4f}")
-    print(f"mean score change      : {mean_dscore:+.4f}  (DPU - float, matched boxes)")
-    print(f"mAP@0.5   vs float     : {map50:.4f}")
-    print(f"mAP@.5:.95 vs float    : {map5095:.4f}")
+    print(f"mean score change      : {mean_dscore:+.4f}  (test - golden, matched boxes)")
+    print(f"mAP@0.5   vs golden    : {map50:.4f}")
+    print(f"mAP@.5:.95 vs golden   : {map5095:.4f}")
     from collections import Counter
     print("per-class AP@0.5       :")
     for (c, n), k in Counter((d["class"], d["name"]) for v in golden.values() for d in v).most_common():
@@ -169,6 +173,8 @@ def main():
     os.makedirs(os.path.dirname(a.report), exist_ok=True)
     json.dump(report, open(a.report, "w"), indent=2)
     print(f"report saved           : {a.report}")
+    if not passed:
+        sys.exit(1)   # without this, run_testbench.sh reported "stage OK" on a FAIL
 
 
 if __name__ == "__main__":
