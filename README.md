@@ -240,7 +240,7 @@ cd ../..
 
 `FPS` is images per second. `E2E_MEAN` is microseconds per batch of 4 images (1 thread only).
 
-**GPU baseline (host, after `source setup/gpu_env.sh`)**
+**Layer 3 GPU baseline (host, after `source setup/gpu_env.sh`)**
 
 ```bash
 # FP32 on the GPU, then compare with the same golden files as the DPU
